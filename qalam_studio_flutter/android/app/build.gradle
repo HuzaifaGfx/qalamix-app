@@ -1,1 +1,99 @@
-cGx1Z2lucyB7CiAgICBpZCAiY29tLmFuZHJvaWQuYXBwbGljYXRpb24iCiAgICBpZCAia290bGluLWFuZHJvaWQiCiAgICAvLyBUaGUgRmx1dHRlciBHcmFkbGUgUGx1Z2luIG11c3QgYmUgYXBwbGllZCBhZnRlciB0aGUgQW5kcm9pZCBhbmQgS290bGluIEdyYWRsZSBwbHVnaW5zLgogICAgaWQgImRldi5mbHV0dGVyLmZsdXR0ZXItZ3JhZGxlLXBsdWdpbiIKfQoKZGVmIGxvY2FsUHJvcGVydGllcyA9IG5ldyBQcm9wZXJ0aWVzKCkKZGVmIGxvY2FsUHJvcGVydGllc0ZpbGUgPSByb290UHJvamVjdC5maWxlKCJsb2NhbC5wcm9wZXJ0aWVzIikKaWYgKGxvY2FsUHJvcGVydGllc0ZpbGUuZXhpc3RzKCkpIHsKICAgIGxvY2FsUHJvcGVydGllc0ZpbGUud2l0aFJlYWRlcigiVVRGLTgiKSB7IHJlYWRlciAtPgogICAgICAgIGxvY2FsUHJvcGVydGllcy5sb2FkKHJlYWRlcikKICAgIH0KfQoKLy8gUmVsZWFzZSBzaWduaW5nIChNLTAxLCBEZWMgMjAyNik6IHRoZSByZWxlYXNlIEFQSyB1c2VkIHRvIGJlIHNpZ25lZAovLyB3aXRoIHRoZSBBbmRyb2lkIGRlYnVnIGtleSAoYHNpZ25pbmdDb25maWdzLmRlYnVnYCksIHdoaWNoIGFueW9uZQovLyBjYW4gcmVwcm9kdWNlIOKAlCBhIHJlcGFja2FnZWQgYXBwIHNpZ25lZCB3aXRoIHRoZSBzYW1lIGRlYnVnIGtleQovLyBpbnN0YWxscyBhcyBhbiAidXBkYXRlIiBvdmVyIHRoZSByZWFsIG9uZS4gVGhlIHJlbGVhc2Uga2V5c3RvcmUKLy8gbGl2ZXMgT1VUU0lERSB0aGUgcmVwbyAoc2VlIH4vd29ya3NwYWNlL3FhbGFtaXgtcmVsZWFzZS1rZXlzdG9yZS8pCi8vIGFuZCByZWFjaGVzIENJIGFzIEdpdEh1YiBzZWNyZXRzLiBXaGVuIGFuZHJvaWQvYXBwL2tleS5wcm9wZXJ0aWVzCi8vIGV4aXN0cyBhbmQgbmFtZXMgYSBjb21wbGV0ZSBrZXlzdG9yZSwgdGhlIHJlbGVhc2UgYnVpbGQgaXMgc2lnbmVkCi8vIHdpdGggaXQ7IG90aGVyd2lzZSBpdCBmYWxscyBiYWNrIHRvIHRoZSBkZWJ1ZyBjb25maWcgc28gbG9jYWwKLy8gZGV2ZWxvcG1lbnQgKGBmbHV0dGVyIHJ1biAtLXJlbGVhc2VgKSBrZWVwcyB3b3JraW5nLgpkZWYga2V5c3RvcmVQcm9wZXJ0aWVzID0gbmV3IFByb3BlcnRpZXMoKQpkZWYga2V5c3RvcmVQcm9wZXJ0aWVzRmlsZSA9IHJvb3RQcm9qZWN0LmZpbGUoImtleS5wcm9wZXJ0aWVzIikKaWYgKGtleXN0b3JlUHJvcGVydGllc0ZpbGUuZXhpc3RzKCkpIHsKICAgIGtleXN0b3JlUHJvcGVydGllc0ZpbGUud2l0aFJlYWRlcigiVVRGLTgiKSB7IHJlYWRlciAtPgogICAgICAgIGtleXN0b3JlUHJvcGVydGllcy5sb2FkKHJlYWRlcikKICAgIH0KfQpkZWYgaGFzUmVsZWFzZUtleXN0b3JlID0ga2V5c3RvcmVQcm9wZXJ0aWVzRmlsZS5leGlzdHMoKQogICAgJiYga2V5c3RvcmVQcm9wZXJ0aWVzLmdldFByb3BlcnR5KCJzdG9yZUZpbGUiKSAhPSBudWxsCiAgICAmJiBrZXlzdG9yZVByb3BlcnRpZXMuZ2V0UHJvcGVydHkoInN0b3JlUGFzc3dvcmQiKSAhPSBudWxsCiAgICAmJiBrZXlzdG9yZVByb3BlcnRpZXMuZ2V0UHJvcGVydHkoImtleUFsaWFzIikgIT0gbnVsbAogICAgJiYga2V5c3RvcmVQcm9wZXJ0aWVzLmdldFByb3BlcnR5KCJrZXlQYXNzd29yZCIpICE9IG51bGwKCmRlZiBmbHV0dGVyVmVyc2lvbkNvZGUgPSBsb2NhbFByb3BlcnRpZXMuZ2V0UHJvcGVydHkoImZsdXR0ZXIudmVyc2lvbkNvZGUiKQppZiAoZmx1dHRlclZlcnNpb25Db2RlID09IG51bGwpIHsKICAgIGZsdXR0ZXJWZXJzaW9uQ29kZSA9ICIxIgp9CgpkZWYgZmx1dHRlclZlcnNpb25OYW1lID0gbG9jYWxQcm9wZXJ0aWVzLmdldFByb3BlcnR5KCJmbHV0dGVyLnZlcnNpb25OYW1lIikKaWYgKGZsdXR0ZXJWZXJzaW9uTmFtZSA9PSBudWxsKSB7CiAgICBmbHV0dGVyVmVyc2lvbk5hbWUgPSAiMS4wIgp9CgphbmRyb2lkIHsKICAgIG5hbWVzcGFjZSA9ICJjb20ucWFsYW0ucWFsYW1fc3R1ZGlvIgogICAgY29tcGlsZVNkayA9IGZsdXR0ZXIuY29tcGlsZVNka1ZlcnNpb24KICAgIG5ka1ZlcnNpb24gPSBmbHV0dGVyLm5ka1ZlcnNpb24KCiAgICBjb21waWxlT3B0aW9ucyB7CiAgICAgICAgc291cmNlQ29tcGF0aWJpbGl0eSA9IEphdmFWZXJzaW9uLlZFUlNJT05fMV84CiAgICAgICAgdGFyZ2V0Q29tcGF0aWJpbGl0eSA9IEphdmFWZXJzaW9uLlZFUlNJT05fMV84CiAgICB9CgogICAgZGVmYXVsdENvbmZpZyB7CiAgICAgICAgLy8gVE9ETzogU3BlY2lmeSB5b3VyIG93biB1bmlxdWUgQXBwbGljYXRpb24gSUQgKGh0dHBzOi8vZGV2ZWxvcGVyLmFuZHJvaWQuY29tL3N0dWRpby9idWlsZC9hcHBsaWNhdGlvbi1pZC5odG1sKS4KICAgICAgICBhcHBsaWNhdGlvbklkID0gImNvbS5xYWxhbS5xYWxhbV9zdHVkaW8iCiAgICAgICAgLy8gWW91IGNhbiB1cGRhdGUgdGhlIGZvbGxvd2luZyB2YWx1ZXMgdG8gbWF0Y2ggeW91ciBhcHBsaWNhdGlvbiBuZWVkcy4KICAgICAgICAvLyBGb3IgbW9yZSBpbmZvcm1hdGlvbiwgc2VlOiBodHRwczovL2RvY3MuZmx1dHRlci5kZXYvZGVwbG95bWVudC9hbmRyb2lkI3Jldmlld2luZy10aGUtZ3JhZGxlLWJ1aWxkLWNvbmZpZ3VyYXRpb24uCiAgICAgICAgbWluU2RrID0gMjMKICAgICAgICB0YXJnZXRTZGsgPSBmbHV0dGVyLnRhcmdldFNka1ZlcnNpb24KICAgICAgICB2ZXJzaW9uQ29kZSA9IGZsdXR0ZXJWZXJzaW9uQ29kZS50b0ludGVnZXIoKQogICAgICAgIHZlcnNpb25OYW1lID0gZmx1dHRlclZlcnNpb25OYW1lCiAgICAgICAgLy8geDg2XzY0IChlbXVsYXRvcnMgb25seSkgaGF0YSBkaXlhIHRhYWtlIEFQSyA0MCBNQiBzZSBuZWVjaGUgcmFoZS4KICAgICAgICBuZGsgewogICAgICAgICAgICBhYmlGaWx0ZXJzICdhcm1lYWJpLXY3YScsICdhcm02NC12OGEnCiAgICAgICAgfQogICAgfQoKICAgIHNpZ25pbmdDb25maWdzIHsKICAgICAgICByZWxlYXNlIHsKICAgICAgICAgICAgaWYgKGhhc1JlbGVhc2VLZXlzdG9yZSkgewogICAgICAgICAgICAgICAgc3RvcmVGaWxlID0gZmlsZShrZXlzdG9yZVByb3BlcnRpZXMuZ2V0UHJvcGVydHkoInN0b3JlRmlsZSIpKQogICAgICAgICAgICAgICAgc3RvcmVQYXNzd29yZCA9IGtleXN0b3JlUHJvcGVydGllcy5nZXRQcm9wZXJ0eSgic3RvcmVQYXNzd29yZCIpCiAgICAgICAgICAgICAgICBrZXlBbGlhcyA9IGtleXN0b3JlUHJvcGVydGllcy5nZXRQcm9wZXJ0eSgia2V5QWxpYXMiKQogICAgICAgICAgICAgICAga2V5UGFzc3dvcmQgPSBrZXlzdG9yZVByb3BlcnRpZXMuZ2V0UHJvcGVydHkoImtleVBhc3N3b3JkIikKICAgICAgICAgICAgICAgIHN0b3JlVHlwZSA9IGtleXN0b3JlUHJvcGVydGllcy5nZXRQcm9wZXJ0eSgic3RvcmVUeXBlIiwgIlBLQ1MxMiIpCiAgICAgICAgICAgIH0KICAgICAgICB9CiAgICB9CgogICAgYnVpbGRUeXBlcyB7CiAgICAgICAgcmVsZWFzZSB7CiAgICAgICAgICAgIC8vIFNpZ25lZCB3aXRoIHRoZSByZWxlYXNlIGtleXN0b3JlIHdoZW4ga2V5LnByb3BlcnRpZXMKICAgICAgICAgICAgLy8gaXMgcHJlc2VudCAoQ0kgLyByZWxlYXNlIG1hY2hpbmUpOyBkZWJ1ZyBjb25maWcKICAgICAgICAgICAgLy8gb3RoZXJ3aXNlIHNvIGxvY2FsIGRldmVsb3BtZW50IGtlZXBzIHdvcmtpbmcuCiAgICAgICAgICAgIHNpZ25pbmdDb25maWcgPSBoYXNSZWxlYXNlS2V5c3RvcmUKICAgICAgICAgICAgICAgID8gc2lnbmluZ0NvbmZpZ3MucmVsZWFzZQogICAgICAgICAgICAgICAgOiBzaWduaW5nQ29uZmlncy5kZWJ1ZwogICAgICAgIH0KICAgIH0KfQoKZmx1dHRlciB7CiAgICBzb3VyY2UgPSAiLi4vLi4iCn0K
+plugins {
+    id "com.android.application"
+    id "kotlin-android"
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withReader("UTF-8") { reader ->
+        localProperties.load(reader)
+    }
+}
+
+// Release signing (M-01, Dec 2026): the release APK used to be signed
+// with the Android debug key (`signingConfigs.debug`), which anyone
+// can reproduce — a repackaged app signed with the same debug key
+// installs as an "update" over the real one. The release keystore
+// lives OUTSIDE the repo (see ~/workspace/qalamix-release-keystore/)
+// and reaches CI as GitHub secrets. When android/app/key.properties
+// exists and names a complete keystore, the release build is signed
+// with it; otherwise it falls back to the debug config so local
+// development (`flutter run --release`) keeps working.
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withReader("UTF-8") { reader ->
+        keystoreProperties.load(reader)
+    }
+}
+def hasReleaseKeystore = keystorePropertiesFile.exists()
+    && keystoreProperties.getProperty("storeFile") != null
+    && keystoreProperties.getProperty("storePassword") != null
+    && keystoreProperties.getProperty("keyAlias") != null
+    && keystoreProperties.getProperty("keyPassword") != null
+
+def flutterVersionCode = localProperties.getProperty("flutter.versionCode")
+if (flutterVersionCode == null) {
+    flutterVersionCode = "1"
+}
+
+def flutterVersionName = localProperties.getProperty("flutter.versionName")
+if (flutterVersionName == null) {
+    flutterVersionName = "1.0"
+}
+
+android {
+    namespace = "com.qalam.qalam_studio"
+    compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    defaultConfig {
+        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        applicationId = "com.qalam.qalam_studio"
+        // You can update the following values to match your application needs.
+        // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
+        minSdk = 23
+        targetSdk = flutter.targetSdkVersion
+        versionCode = flutterVersionCode.toInteger()
+        versionName = flutterVersionName
+        // x86_64 (emulators only) hata diya taake APK 40 MB se neeche rahe.
+        ndk {
+            abiFilters 'armeabi-v7a', 'arm64-v8a'
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseKeystore) {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeType = keystoreProperties.getProperty("storeType", "PKCS12")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Signed with the release keystore when key.properties
+            // is present (CI / release machine); debug config
+            // otherwise so local development keeps working.
+            signingConfig = hasReleaseKeystore
+                ? signingConfigs.release
+                : signingConfigs.debug
+        }
+    }
+}
+
+flutter {
+    source = "../.."
+}
