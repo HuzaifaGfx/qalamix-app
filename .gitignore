@@ -1,0 +1,11 @@
+.gradle/
+
+**/build/
+**/.dart_tool/
+.gradle/
+
+# Release signing secrets — never commit (M-01, Dec 2026).
+**/key.properties
+**/*.keystore
+**/*.jks
+**/keystore.p12

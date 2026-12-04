@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="qalamix_splash_bg">#FFFFFF</color>
+    <color name="qalamix_window_light">#FFFFFF</color>
+    <color name="qalamix_window_dark">#12141A</color>
+</resources>
