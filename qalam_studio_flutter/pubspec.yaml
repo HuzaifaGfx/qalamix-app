@@ -25,7 +25,12 @@ dependencies:
   printing: ^5.13.1
   share_plus: ^10.0.2
   uuid: ^4.5.0
-  flutter_secure_storage: ^10.3.4
+  # M-02 (Dec 2026): v10.x needs Android SDK 36, which Flutter 3.22
+  # cannot use (compileSdk 34 / AGP 8.3) — the build fails in
+  # :flutter_secure_storage:verifyReleaseResources. v9.2.4 needs
+  # SDK 34 / minSdk 19 and fits this toolchain. Token-store code
+  # uses only read/write/delete, identical in 9.x.
+  flutter_secure_storage: ^9.2.4
   crypto: ^3.0.8
 
 dev_dependencies:
