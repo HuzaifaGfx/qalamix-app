@@ -39,16 +39,22 @@ jobs:
       # the Android debug key. Secrets (repo Settings → Secrets and
       # variables → Actions): KEYSTORE_BASE64 (base64 of the .p12),
       # KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD. When the secrets
-      # are not set yet the step is skipped and the build falls back
-      # to the debug signing config (build.gradle).
+      # are not set yet the step exits early and the build falls back
+      # to the debug signing config (build.gradle). NOTE: do NOT gate
+      # this step with `if: secrets...` — GitHub rejects the `secrets`
+      # context in `if` expressions ("Unrecognized named-value:
+      # 'secrets'"); the empty check must live inside the shell.
       - name: Restore release keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No keystore secrets set; using debug signing."
+            exit 0
+          fi
           echo "$KEYSTORE_BASE64" | base64 -d > qalam_studio_flutter/android/app/keystore.p12
           cat > qalam_studio_flutter/android/app/key.properties <<EOF
           storePassword=$KEYSTORE_PASSWORD
