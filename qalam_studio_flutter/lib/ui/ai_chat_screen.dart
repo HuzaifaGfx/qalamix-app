@@ -128,7 +128,7 @@ List<Map<String, dynamic>> trimAiChatHistory(
 /// opening the chat — see the Home tile in `home_screen.dart` and the
 /// guard in `StudioScreen._openAiChat`. No chat code is deleted: flip
 /// this to `false` in the next release to unlock.
-const bool kAiChatLocked = true;
+const bool kAiChatLocked = false;
 
 /// Message shown when the user taps the locked AI Chat entry.
 const String kAiChatLockedMessage =
