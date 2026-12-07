@@ -13,7 +13,15 @@
 /// * When the reply carries `functionCalls`, each tool runs against
 ///   the open Studio project (via the [AiToolRegistry] the Studio
 ///   passes in), its result goes back as a `function` history entry,
-///   and the screen asks for the final reply (max 3 tool rounds).
+///   and the screen asks for the final reply (max 6 tool rounds).
+///   The model's `functionCall` itself is recorded in history as the
+///   model turn immediately before the `function` result (F2) —
+///   without it the model rejects the follow-up. The history sent
+///   is trimmed to the last 16 entries and always starts with a
+///   user turn (F1/F10), so long chats keep working.
+/// * One user turn (initial call + its tool follow-ups) shares a
+///   `turnId`, so the backend counts the turn once (F9). The reply
+///   carries the AI uses left today, shown under the chat.
 ///   While a tool runs, the chat shows which tool it is
 ///   ("Removing background…"); dangerous tools (delete) ask the user
 ///   first with a confirmation dialog.
@@ -47,8 +55,72 @@ const String _kFaqCacheFile = 'qalamix_ai_faqs.json';
 /// Max messages kept in local history.
 const int _kMaxHistoryMessages = 50;
 
+/// Max history entries sent to the backend on one call (F1): the
+/// backend rejects more than 20, so the app sends at most the last
+/// 16 — enough context, with room for the new message.
+const int _kMaxSentHistoryItems = 16;
+
 /// Max tool rounds per user message (stops runaway tool loops).
-const int _kMaxToolRounds = 3;
+/// Raised from 3 to 6 for genuine multi-step tasks (audit G5); a
+/// runaway loop is still stopped by [_kMaxConsecutiveToolFailures].
+const int _kMaxToolRounds = 6;
+
+/// Stop rule for a stuck tool loop (audit safeguards): when the same
+/// kind of tool failure repeats this many times in a row, the screen
+/// stops asking the model and says so instead of burning the daily
+/// quota on retries.
+const int _kMaxConsecutiveToolFailures = 2;
+
+/// Trims backend history entries for sending (F1 + F10).
+///
+/// The backend rejects more than 20 items and a history that does not
+/// start with a `user` turn, so the app sends at most the last
+/// [maxItems] entries, drops any leading non-user entries (a cut can
+/// leave a model turn — or a function result whose `functionCall`
+/// was cut — at the front), drops any `function` result whose
+/// `functionCall` is not the entry immediately before it (Gemini
+/// rejects a function response that does not directly follow its
+/// function call), and truncates any text longer than 2000 chars
+/// (the backend's per-text cap).
+List<Map<String, dynamic>> trimAiChatHistory(
+  List<Map<String, dynamic>> entries, {
+  int maxItems = _kMaxSentHistoryItems,
+}) {
+  var kept = entries.length > maxItems
+      ? entries.sublist(entries.length - maxItems)
+      : List<Map<String, dynamic>>.from(entries);
+  // Drop leading non-user entries: the backend rejects a history
+  // that does not start with a user turn.
+  while (kept.isNotEmpty && kept.first['role'] != 'user') {
+    kept.removeAt(0);
+  }
+  // Drop orphaned function results (their functionCall was cut).
+  final cleaned = <Map<String, dynamic>>[];
+  for (final entry in kept) {
+    if (entry['role'] == 'function') {
+      final prev = cleaned.isEmpty ? null : cleaned.last;
+      final call = prev?['functionCall'];
+      if (prev == null ||
+          prev['role'] != 'model' ||
+          call is! Map<String, dynamic> ||
+          call['name'] != entry['name']) {
+        continue;
+      }
+    }
+    cleaned.add(entry);
+  }
+  // Truncate over-long text (backend cap: 2000 chars per text).
+  return cleaned.map((entry) {
+    final content = entry['content'];
+    if (content is String && content.length > 2000) {
+      return <String, dynamic>{
+        ...entry,
+        'content': '${content.substring(0, 1999)}…',
+      };
+    }
+    return entry;
+  }).toList();
+}
 
 /// AI Chat lock (Dec 2026): the feature is locked until the next Play
 /// Store update. While true, the Home tile shows as locked and tapping
@@ -77,6 +149,7 @@ class AiChatMessage {
     required this.text,
     this.toolName,
     this.toolResult,
+    this.functionCall,
     this.fromFaq = false,
     this.isError = false,
   });
@@ -87,8 +160,17 @@ class AiChatMessage {
   factory AiChatMessage.model(String text, {bool fromFaq = false}) =>
       AiChatMessage(role: AiChatRole.model, text: text, fromFaq: fromFaq);
 
-  factory AiChatMessage.tool(String toolName, String status) =>
-      AiChatMessage(role: AiChatRole.tool, text: status, toolName: toolName);
+  factory AiChatMessage.tool(
+    String toolName,
+    String status, {
+    Map<String, dynamic>? functionCall,
+  }) =>
+      AiChatMessage(
+        role: AiChatRole.tool,
+        text: status,
+        toolName: toolName,
+        functionCall: functionCall,
+      );
 
   factory AiChatMessage.error(String text) =>
       AiChatMessage(role: AiChatRole.model, text: text, isError: true);
@@ -100,11 +182,13 @@ class AiChatMessage {
         : roleRaw == 'tool'
             ? AiChatRole.tool
             : AiChatRole.model;
+    final callRaw = json['functionCall'];
     return AiChatMessage(
       role: role,
       text: json['text']?.toString() ?? '',
       toolName: json['toolName']?.toString(),
       toolResult: json['toolResult']?.toString(),
+      functionCall: callRaw is Map<String, dynamic> ? callRaw : null,
       fromFaq: json['fromFaq'] == true,
     );
   }
@@ -123,6 +207,13 @@ class AiChatMessage {
   /// Mutable: set when the tool finishes.
   String? toolResult;
 
+  /// The model's function call that this tool row answers (F2): the
+  /// full part `{name, args, thought_signature?}`. The history
+  /// builder sends it as the model turn immediately before the
+  /// `function` result, so the model sees its own call — without
+  /// it the follow-up is rejected. Null for non-tool rows.
+  final Map<String, dynamic>? functionCall;
+
   /// True when this model reply came from the FAQ list.
   final bool fromFaq;
 
@@ -134,6 +225,7 @@ class AiChatMessage {
         'text': text,
         if (toolName != null) 'toolName': toolName,
         if (toolResult != null) 'toolResult': toolResult,
+        if (functionCall != null) 'functionCall': functionCall,
         if (fromFaq) 'fromFaq': true,
       };
 
@@ -231,13 +323,17 @@ String aiToolDisplayName(String toolName) {
   return switch (toolName) {
     'removeBackground' => 'Removing background',
     'enhanceImage' => 'Enhancing photo',
+    'getProjectState' => 'Checking design',
+    'findText' => 'Finding text',
     'addText' => 'Adding text',
     'editText' => 'Editing text',
     'openTemplate' => 'Opening template',
     'createTemplate' => 'Creating design',
     'addSticker' => 'Adding sticker',
     'changeBackground' => 'Changing background',
-    'moveLayer' => 'Moving layer',
+    'moveLayerTo' => 'Moving layer',
+    'reorderLayer' => 'Reordering layer',
+    'duplicateLayer' => 'Duplicating layer',
     'deleteLayer' => 'Deleting layer',
     _ => toolName,
   };
@@ -269,6 +365,13 @@ class _AiChatScreenState extends State<AiChatScreen> {
   final ScrollController _scrollController = ScrollController();
   bool _sending = false;
   bool _loadingHistory = true;
+
+  /// AI uses left today + the daily limit, from the last chat reply
+  /// (`remaining` / `limit` in the response). Shown under the chat
+  /// so the user sees the quota draining (F9). Null until the first
+  /// chat reply arrives.
+  int? _remainingUses;
+  int? _dailyLimit;
 
   bool get _loggedIn => widget._token != null && widget._token!.isNotEmpty;
 
@@ -306,10 +409,30 @@ class _AiChatScreenState extends State<AiChatScreen> {
   }
 
   List<Map<String, dynamic>> _backendHistory() {
-    return _messages
-        .map((m) => m.toHistoryJson())
-        .whereType<Map<String, dynamic>>()
-        .toList();
+    final entries = <Map<String, dynamic>>[];
+    for (final m in _messages) {
+      if (m.role == AiChatRole.tool && m.functionCall != null) {
+        // F2: the model turn carrying the functionCall goes first,
+        // immediately before the function result — the model must
+        // see its own call or the follow-up is rejected.
+        entries.add(<String, dynamic>{
+          'role': 'model',
+          'functionCall': m.functionCall,
+        });
+      }
+      final entry = m.toHistoryJson();
+      if (entry != null) entries.add(entry);
+    }
+    return trimAiChatHistory(entries);
+  }
+
+  void _noteRemaining(AiChatReply reply) {
+    if (reply.remainingUses == null) return;
+    if (!mounted) return;
+    setState(() {
+      _remainingUses = reply.remainingUses;
+      _dailyLimit = reply.dailyLimit;
+    });
   }
 
   Future<void> _persistHistory() async {
@@ -345,10 +468,20 @@ class _AiChatScreenState extends State<AiChatScreen> {
       if (mounted) {
         setState(() => _messages.add(AiChatMessage.error(e.message)));
       }
-    } catch (_) {
+    } catch (e) {
+      // Show the real cause instead of swallowing it: the old fixed
+      // string blamed the user's connection for failures that may be
+      // the app's or the server's (TLS handshake, dropped connection,
+      // tool error, ...). Type + message make the next failure
+      // diagnosable from a screenshot (F8).
+      final detail = e.toString();
+      final cause = detail.startsWith('${e.runtimeType}: ')
+          ? detail
+          : '${e.runtimeType}: $detail';
       if (mounted) {
         setState(() => _messages.add(AiChatMessage.error(
-              'Something went wrong. Check your connection and retry.',
+              'Something went wrong ($cause). '
+              'Check your connection and retry.',
             )));
       }
     } finally {
@@ -360,54 +493,96 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
   /// One user message → model reply, running any requested tools.
   Future<void> _runChat(String text) async {
-    var reply = await widget._api.chat(
-      text,
-      history: _backendHistory(),
-      token: widget._token,
-    );
-    var rounds = 0;
-    while (reply.functionCalls.isNotEmpty && rounds < _kMaxToolRounds) {
-      rounds++;
-      for (final call in reply.functionCalls) {
-        if (!mounted) return;
-        final spec = widget._tools.lookup(call.name);
-        final display = aiToolDisplayName(call.name);
-        final toolMessage = AiChatMessage.tool(call.name, '$display…');
-        setState(() => _messages.add(toolMessage));
-        _scrollToBottom();
-        String result;
-        if (spec == null) {
-          result = 'Unknown tool: ${call.name}.';
-        } else if (spec.requiresConfirmation) {
-          final confirmed = await _confirmToolRun(spec, call.args);
+    // F9: one turn id for the initial call and every tool follow-up
+    // in this turn, so the backend counts the turn once. The image
+    // tools read it off the registry (same id, fromChat: true).
+    final turnId = 'turn_${DateTime.now().microsecondsSinceEpoch}';
+    widget._tools.turnId = turnId;
+    try {
+      var reply = await widget._api.chat(
+        text,
+        history: _backendHistory(),
+        token: widget._token,
+        turnId: turnId,
+      );
+      _noteRemaining(reply);
+      var rounds = 0;
+      var consecutiveFailures = 0;
+      var stuck = false;
+      while (reply.functionCalls.isNotEmpty && rounds < _kMaxToolRounds) {
+        rounds++;
+        // A reply can carry text AND tool calls: keep the text, it
+        // is part of the conversation (it used to be dropped).
+        if (reply.reply.isNotEmpty) {
+          setState(() => _messages.add(AiChatMessage.model(reply.reply)));
+        }
+        for (final call in reply.functionCalls) {
           if (!mounted) return;
-          if (!confirmed) {
-            result = 'The user declined to run ${call.name}.';
+          final spec = widget._tools.lookup(call.name);
+          final display = aiToolDisplayName(call.name);
+          final toolMessage = AiChatMessage.tool(
+            call.name,
+            '$display…',
+            functionCall: call.toHistoryPart(),
+          );
+          setState(() => _messages.add(toolMessage));
+          _scrollToBottom();
+          String result;
+          if (spec == null) {
+            result = 'Unknown tool: ${call.name}.';
+          } else if (spec.requiresConfirmation) {
+            final confirmed = await _confirmToolRun(spec, call.args);
+            if (!mounted) return;
+            if (!confirmed) {
+              result = 'The user declined to run ${call.name}.';
+            } else {
+              result = await widget._tools.execute(call.name, call.args);
+            }
           } else {
             result = await widget._tools.execute(call.name, call.args);
           }
-        } else {
-          result = await widget._tools.execute(call.name, call.args);
+          if (!mounted) return;
+          setState(() {
+            toolMessage.text = '$display — done';
+            toolMessage.toolResult = result;
+          });
+          unawaited(_persistHistory());
+          // Stop rule: the same kind of failure twice in a row means
+          // the model is stuck — stop asking it and say so instead
+          // of burning the daily quota on retries.
+          final failed = result.startsWith('Unknown tool:') ||
+              result.contains('failed') ||
+              result.startsWith('Tool ');
+          consecutiveFailures = failed ? consecutiveFailures + 1 : 0;
+          if (consecutiveFailures >= _kMaxConsecutiveToolFailures) {
+            stuck = true;
+            break;
+          }
         }
-        if (!mounted) return;
-        setState(() {
-          toolMessage.text = '$display — done';
-          toolMessage.toolResult = result;
-        });
-        unawaited(_persistHistory());
+        if (stuck || !mounted) break;
+        reply = await widget._api.chat(
+          _kToolFollowUp,
+          history: _backendHistory(),
+          token: widget._token,
+          turnId: turnId,
+        );
+        _noteRemaining(reply);
       }
       if (!mounted) return;
-      reply = await widget._api.chat(
-        _kToolFollowUp,
-        history: _backendHistory(),
-        token: widget._token,
-      );
-    }
-    if (!mounted) return;
-    if (reply.reply.isNotEmpty) {
-      setState(() => _messages.add(
-            AiChatMessage.model(reply.reply, fromFaq: reply.fromFaq),
-          ));
+      if (stuck) {
+        setState(() => _messages.add(AiChatMessage.error(
+              'AI could not finish that edit — the tool kept failing. '
+              'Try again, or do it by hand in the Studio.',
+            )));
+        return;
+      }
+      if (reply.reply.isNotEmpty) {
+        setState(() => _messages.add(
+              AiChatMessage.model(reply.reply, fromFaq: reply.fromFaq),
+            ));
+      }
+    } finally {
+      widget._tools.turnId = null;
     }
   }
 
@@ -656,6 +831,20 @@ class _AiChatScreenState extends State<AiChatScreen> {
                         },
                       ),
           ),
+          if (_remainingUses != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Text(
+                _dailyLimit == null
+                    ? '$_remainingUses AI uses left today.'
+                    : '$_remainingUses of $_dailyLimit AI uses left today.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: colorScheme.onSurface.withOpacity(0.55),
+                ),
+              ),
+            ),
           _buildInputRow(colorScheme),
         ],
       ),

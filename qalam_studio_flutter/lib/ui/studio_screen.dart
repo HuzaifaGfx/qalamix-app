@@ -18,6 +18,7 @@ import 'package:share_plus/share_plus.dart';
 import '../engine/ai_tools.dart';
 import '../engine/filter_matrix.dart';
 import '../engine/layer_canvas.dart';
+import '../engine/text_autofit.dart';
 import '../main.dart';
 import '../models/design_project.dart';
 import '../online/qalamix_api.dart';
@@ -1587,6 +1588,11 @@ class _StudioScreenState extends State<StudioScreen>
     await _saveCurrentProject(showToast: false);
   }
 
+  /// The AI Chat tool registry for the open chat session (set in
+  /// [_openAiChat]). The chat tools read the current turn id off it
+  /// (F9) so chat-driven image calls ride on the chat turn.
+  AiToolRegistry? _aiToolRegistry;
+
   DocumentPage get _page =>
       _project.pages[_pageIndex.clamp(0, _project.pages.length - 1)];
 
@@ -2858,6 +2864,8 @@ class _StudioScreenState extends State<StudioScreen>
     DesignLayer layer, {
     bool silent = false,
     bool takeUndoSnapshot = true,
+    String? turnId,
+    bool fromChat = false,
   }) async {
     final srcPath = layer.enhancedPath ?? layer.localImagePath;
     if (srcPath == null || !File(srcPath).existsSync()) return;
@@ -2875,6 +2883,8 @@ class _StudioScreenState extends State<StudioScreen>
       pngBytes = await QalamixApi().removeBackground(
         srcBytes,
         token: QalamixSession.instance.token,
+        turnId: turnId,
+        fromChat: fromChat,
       );
     } on QalamixApiException catch (e) {
       if (!silent && mounted) {
@@ -2927,7 +2937,12 @@ class _StudioScreenState extends State<StudioScreen>
   /// (enhanced -> background-removed). When [silent] is true no HUD
   /// is shown: used by the rotate/crop re-apply chain, where the
   /// caller already shows a HUD.
-  Future<void> _applyEnhance(DesignLayer layer, {bool silent = false}) async {
+  Future<void> _applyEnhance(
+    DesignLayer layer, {
+    bool silent = false,
+    String? turnId,
+    bool fromChat = false,
+  }) async {
     final srcPath = layer.localImagePath;
     if (srcPath == null || !File(srcPath).existsSync()) return;
     final seq = ++_enhanceSeq;
@@ -2936,6 +2951,8 @@ class _StudioScreenState extends State<StudioScreen>
       final pngBytes = await QalamixApi().enhanceImage(
         srcBytes,
         token: QalamixSession.instance.token,
+        turnId: turnId,
+        fromChat: fromChat,
       );
       if (!mounted || seq != _enhanceSeq) return;
       final docsDir = await getApplicationDocumentsDirectory();
@@ -2961,6 +2978,8 @@ class _StudioScreenState extends State<StudioScreen>
           layer,
           silent: true,
           takeUndoSnapshot: false,
+          turnId: turnId,
+          fromChat: fromChat,
         );
       }
     }
@@ -4407,21 +4426,27 @@ class _StudioScreenState extends State<StudioScreen>
 
   /// Inserts a downloaded online sticker as an overlay image layer
   /// (60% of page width, centred — same as a picked overlay photo).
-  Future<void> _addOnlineSticker(QalamixRemoteSticker sticker) async {
+  /// Returns a short result string for the caller: the Add-panel flow
+  /// shows snackbars for failures (unless [silent]), AI Chat uses
+  /// the returned string as the tool result.
+  Future<String> _addOnlineSticker(
+    QalamixRemoteSticker sticker, {
+    bool silent = false,
+  }) async {
     try {
       final file =
           await QalamixSession.instance.downloadStickerFile(sticker);
-      if (!mounted) return;
+      if (!mounted) return 'Adding the sticker was interrupted.';
       final bytes = await file.readAsBytes();
       if (!_isRasterImageBytes(bytes)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '"${sticker.name}" downloaded — this file type cannot be placed on the canvas yet.',
-            ),
-          ),
-        );
-        return;
+        final msg =
+            '"${sticker.name}" downloaded — this file type cannot be placed on the canvas yet.';
+        if (!silent && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(msg)),
+          );
+        }
+        return msg;
       }
       final permanentPath = await _persistPickedImageOffline(file.path);
       final storedBytes = await File(permanentPath).readAsBytes();
@@ -4452,18 +4477,22 @@ class _StudioScreenState extends State<StudioScreen>
         _sheetTall = false;
       });
       _scheduleAutosave();
+      return "Added the '${sticker.name}' sticker.";
     } on QalamixApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
-      );
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      }
+      return 'Could not download this sticker: ${e.message}';
     } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not download this sticker. Try again.'),
-        ),
-      );
+      const msg = 'Could not download this sticker. Try again.';
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(msg)),
+        );
+      }
+      return msg;
     }
   }
 
@@ -5156,11 +5185,13 @@ class _StudioScreenState extends State<StudioScreen>
   }
 
   /// Adds a text layer with the given styling, centred on the canvas.
-  void _addTextLayerWith({
+  /// Returns the created layer (AI Chat uses it for auto-fit).
+  DesignLayer _addTextLayerWith({
     required String text,
     String fontFamily = 'NotoNastaliqUrdu',
     double fontSize = 44,
     Color? textColor,
+    int fontWeight = 400,
     bool isRtl = true,
     double lineHeight = 2.3,
     Color? shadowColor,
@@ -5168,8 +5199,11 @@ class _StudioScreenState extends State<StudioScreen>
     double shadowOffsetX = 0,
     double shadowOffsetY = 0,
   }) {
-    final lightBg = _page.backgroundColor.alpha == 0 ||
-        _page.backgroundColor.computeLuminance() > 0.45;
+    final bgColor = _page.hasBackgroundGradient
+        ? _page.backgroundGradientColors.first
+        : _page.backgroundColor;
+    final lightBg =
+        bgColor.alpha == 0 || bgColor.computeLuminance() > 0.45;
     final layer = DesignLayer(
       id: 'txt_${DateTime.now().microsecondsSinceEpoch}',
       name: 'Text',
@@ -5182,6 +5216,7 @@ class _StudioScreenState extends State<StudioScreen>
       isRtl: isRtl,
       fontFamily: fontFamily,
       fontSize: fontSize,
+      fontWeight: fontWeight,
       lineHeight: lineHeight,
       textColor: textColor ??
           (lightBg ? const Color(0xFF0F172A) : const Color(0xFFFFFFFF)),
@@ -5201,6 +5236,7 @@ class _StudioScreenState extends State<StudioScreen>
       _sheetTall = false;
     });
     _scheduleAutosave();
+    return layer;
   }
 
   /// "Make your own sticker": pick a photo, run the AI BG
@@ -10206,23 +10242,140 @@ class _StudioScreenState extends State<StudioScreen>
     final registry = AiToolRegistry(<String, AiToolHandler>{
       'removeBackground': (_) => _aiRemoveBackground(),
       'enhanceImage': (_) => _aiEnhanceImage(),
+      'getProjectState': (_) => _aiGetProjectState(),
+      'findText': _aiFindText,
       'addText': _aiAddText,
       'editText': _aiEditText,
       'openTemplate': _aiOpenTemplate,
       'createTemplate': _aiCreateTemplate,
       'addSticker': _aiAddSticker,
       'changeBackground': _aiChangeBackground,
-      'moveLayer': _aiMoveLayer,
-      'deleteLayer': (_) => _aiDeleteLayer(),
+      'moveLayerTo': _aiMoveLayerTo,
+      'reorderLayer': _aiReorderLayer,
+      'duplicateLayer': _aiDuplicateLayer,
+      'deleteLayer': _aiDeleteLayer,
     });
+    _aiToolRegistry = registry;
     await Navigator.of(context).push(
       QalamixPageRoute(page: AiChatScreen(tools: registry)),
     );
   }
 
+  /// Auto-fit for AI Chat text edits (audit option D / gap G4).
+  ///
+  /// After a text change, fits the text to its box: shrinks the font
+  /// (down to 12pt) so a longer replacement does not overflow, and
+  /// only grows the box when shrinking is not enough — never past
+  /// the page bottom or into the next layer below. Returns a short
+  /// summary for the tool result (final size, box and position,
+  /// overflow flag) so the model knows what actually happened (G6).
+  String _autoFitTextLayer(DesignLayer layer) {
+    final hasBg = layer.textBgColor.alpha > 0;
+    final innerW = math.max(1.0, layer.width - (hasBg ? 28.0 : 0.0));
+    // Max height: space to the page bottom, and to the top edge of
+    // the nearest layer below this one (x-overlapping), so the grown
+    // box never covers the next layer.
+    var maxH = _page.height - layer.y;
+    for (final other in _page.layers) {
+      if (other.id == layer.id || !other.visible) continue;
+      final xOverlap = layer.x < other.x + other.width &&
+          other.x < layer.x + layer.width;
+      if (!xOverlap || other.y <= layer.y) continue;
+      maxH = math.min(maxH, other.y - layer.y - 8.0);
+    }
+    maxH = math.max(layer.height, maxH);
+    final result = autoFitText(
+      text: layer.text,
+      fontFamily: layer.fontFamily,
+      fontSize: layer.fontSize,
+      fontWeight: layer.fontWeight,
+      lineHeight: layer.lineHeight,
+      letterSpacing: layer.letterSpacing,
+      isRtl: layer.isRtl,
+      innerWidth: innerW,
+      currentHeight: layer.height,
+      maxHeight: maxH,
+    );
+    setState(() {
+      layer.fontSize = result.fontSize;
+      layer.height = result.height;
+    });
+    _clampLayerInPage(layer);
+    _scheduleAutosave();
+    final pos =
+        'at (${layer.x.toStringAsFixed(0)}, ${layer.y.toStringAsFixed(0)})';
+    final box =
+        'box ${layer.width.toStringAsFixed(0)}x${result.height.toStringAsFixed(0)}';
+    if (result.overflow) {
+      return 'size ${result.fontSize.toStringAsFixed(0)}pt, $box $pos — '
+          'note: the text is still too long for its box even at the '
+          'smallest size, so it may overflow.';
+    }
+    return 'size ${result.fontSize.toStringAsFixed(0)}pt, $box $pos.';
+  }
+
+  /// One line of project state for the model (getProjectState): id,
+  /// type, text (truncated), position, size and style. The model
+  /// reads this to target the right layer by id.
+  Map<String, dynamic> _layerStateJson(DesignLayer layer) {
+    final text = layer.text;
+    return <String, dynamic>{
+      'id': layer.id,
+      'name': layer.name,
+      'type': layer.type.name,
+      if (layer.type == LayerType.text) ...{
+        'text': text.length > 120 ? '${text.substring(0, 117)}…' : text,
+        'fontSize': layer.fontSize,
+        'bold': layer.fontWeight >= 700,
+        'color':
+            '#${layer.textColor.value.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
+      },
+      'x': layer.x.round(),
+      'y': layer.y.round(),
+      'width': layer.width.round(),
+      'height': layer.height.round(),
+      'visible': layer.visible,
+      'locked': layer.locked,
+    };
+  }
+
   /// Tool handlers for AI Chat. Each returns a short result string
   /// for the model — never throws for a bad situation (no photo, no
   /// text selected, unknown template), it says so instead.
+
+  Future<String> _aiGetProjectState() async {
+    final layers = _page.layers.map(_layerStateJson).toList();
+    final state = <String, dynamic>{
+      'project': _project.name,
+      'page': '${_page.width.toInt()}x${_page.height.toInt()}',
+      'background': _page.hasBackgroundGradient
+          ? 'gradient ${_page.backgroundGradientColors.map((c) => '#${c.value.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}').join(', ')}'
+          : '#${_page.backgroundColor.value.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
+      'selectedLayerId': _selectedLayerId,
+      'layerCount': layers.length,
+      'layers': layers.length > 40 ? layers.sublist(0, 40) : layers,
+    };
+    return jsonEncode(state);
+  }
+
+  Future<String> _aiFindText(Map<String, dynamic> args) async {
+    final needle = (args['text'] as String?)?.trim() ?? '';
+    if (needle.isEmpty) return 'No text was given to search for.';
+    final query = needle.toLowerCase();
+    final matches = <Map<String, dynamic>>[];
+    for (final layer in _page.layers) {
+      if (layer.type != LayerType.text) continue;
+      if (!layer.text.toLowerCase().contains(query)) continue;
+      matches.add(_layerStateJson(layer));
+    }
+    if (matches.isEmpty) {
+      return "No text layer contains '$needle' on this page.";
+    }
+    return jsonEncode(<String, dynamic>{
+      'matches': matches.length > 10 ? matches.sublist(0, 10) : matches,
+      'count': matches.length,
+    });
+  }
 
   Future<String> _aiRemoveBackground() async {
     final layer = _targetImageLayer();
@@ -10230,7 +10383,13 @@ class _StudioScreenState extends State<StudioScreen>
       return 'No photo on the canvas yet — ask the user to add a photo first.';
     }
     final before = layer.backgroundRemovedPath;
-    await _applyBackgroundRemoval(layer, silent: true);
+    final turnId = _aiToolRegistry?.turnId;
+    await _applyBackgroundRemoval(
+      layer,
+      silent: true,
+      turnId: turnId,
+      fromChat: turnId != null,
+    );
     if (!mounted) return 'Background removal was interrupted.';
     if (layer.backgroundRemovedPath != null &&
         layer.backgroundRemovedPath != before) {
@@ -10246,7 +10405,13 @@ class _StudioScreenState extends State<StudioScreen>
       return 'No photo on the canvas yet — ask the user to add a photo first.';
     }
     final before = layer.enhancedPath;
-    await _applyEnhance(layer, silent: true);
+    final turnId = _aiToolRegistry?.turnId;
+    await _applyEnhance(
+      layer,
+      silent: true,
+      turnId: turnId,
+      fromChat: turnId != null,
+    );
     if (!mounted) return 'Enhance was interrupted.';
     if (layer.enhancedPath != null && layer.enhancedPath != before) {
       return "Enhanced '${layer.name}'.";
@@ -10259,46 +10424,89 @@ class _StudioScreenState extends State<StudioScreen>
     final text = (args['text'] as String?)?.trim() ?? '';
     if (text.isEmpty) return 'No text was given to add.';
     final size = (args['fontSize'] as num?)?.toDouble();
+    final color = _parseAiColor((args['color'] as String?)?.trim() ?? '');
+    final bold = args['bold'] == true;
     final urdu = _containsUrdu(text);
-    _addTextLayerWith(
+    final layer = _addTextLayerWith(
       text: text,
       fontFamily: urdu ? 'NotoNastaliqUrdu' : 'PlusJakartaSans',
       fontSize: (size ?? 44).clamp(12, 200),
+      textColor: color,
+      fontWeight: bold ? 700 : 400,
       isRtl: urdu,
       lineHeight: urdu ? 2.3 : 1.35,
     );
-    return "Added text: '$text'.";
+    final fit = _autoFitTextLayer(layer);
+    return "Added text: '$text' (layer '${layer.id}', $fit)";
   }
 
   Future<String> _aiEditText(Map<String, dynamic> args) async {
-    final layer = _activeLayer;
-    if (layer == null || layer.type != LayerType.text) {
-      return 'No text layer is selected — ask the user to tap a text '
-          'layer first.';
+    final layerId = (args['layerId'] as String?)?.trim();
+    DesignLayer? layer;
+    if (layerId != null && layerId.isNotEmpty) {
+      for (final l in _page.layers) {
+        if (l.id == layerId) layer = l;
+      }
+      if (layer == null) {
+        return "No layer with id '$layerId' on this page — use "
+            'getProjectState to see the layer ids.';
+      }
+      if (layer.type != LayerType.text) {
+        return "Layer '$layerId' is not a text layer.";
+      }
+    } else {
+      layer = _activeLayer;
+      if (layer == null || layer.type != LayerType.text) {
+        return 'No text layer is selected — ask the user to tap a text '
+            'layer first, or use findText to find it by its words.';
+      }
     }
+    final target = layer;
     final newText = (args['text'] as String?)?.trim();
     final size = (args['fontSize'] as num?)?.toDouble();
-    if ((newText == null || newText.isEmpty) && size == null) {
-      return 'Nothing to change — give a new text or font size.';
+    final colorRaw = (args['color'] as String?)?.trim() ?? '';
+    final color = colorRaw.isEmpty ? null : _parseAiColor(colorRaw);
+    if (colorRaw.isNotEmpty && color == null) {
+      return "I don't know the colour '$colorRaw'. Try a hex colour "
+          'like #F59E0B.';
+    }
+    final bold = args['bold'] as bool?;
+    if ((newText == null || newText.isEmpty) &&
+        size == null &&
+        color == null &&
+        bold == null) {
+      return 'Nothing to change — give a new text, size, colour or bold.';
     }
     _pushUndoSnapshot(label: 'Edit text');
     setState(() {
       if (newText != null && newText.isNotEmpty) {
-        layer.text = newText;
-        _textController.text = newText;
+        target.text = newText;
+        if (target.id == _selectedLayerId) _textController.text = newText;
       }
-      if (size != null) layer.fontSize = size.clamp(12, 200);
+      if (size != null) target.fontSize = size.clamp(12, 200);
+      if (color != null) target.textColor = color;
+      if (bold != null) target.fontWeight = bold ? 700 : 400;
     });
     _scheduleAutosave();
+    final fit = _autoFitTextLayer(target);
     final what = <String>[];
     if (newText != null && newText.isNotEmpty) what.add("text '$newText'");
     if (size != null) what.add('size ${size.toStringAsFixed(0)}');
-    return "Updated the text layer (${what.join(', ')}).";
+    if (color != null) what.add('colour $colorRaw');
+    if (bold != null) what.add(bold ? 'bold' : 'not bold');
+    return "Updated the text layer '${target.name}' (${what.join(', ')}). "
+        'After auto-fit: $fit';
   }
 
   Future<String> _aiOpenTemplate(Map<String, dynamic> args) async {
-    final raw = (args['templateId'] as String?)?.trim().toLowerCase() ?? '';
-    if (raw.isEmpty) return 'No template was named.';
+    final rawId =
+        (args['templateId'] as String?)?.trim().toLowerCase() ?? '';
+    final rawName = (args['templateName'] as String?)?.trim() ?? '';
+    if (rawId.isEmpty && rawName.isEmpty) {
+      return 'No template was named — give a template id, an occasion '
+          'word, or the catalog name.';
+    }
+    // 1) Built-in template by id or occasion word (as before).
     const byOccasion = <String, String>{
       'birthday': 'birthday-card',
       'eid': 'eid-post',
@@ -10312,13 +10520,46 @@ class _StudioScreenState extends State<StudioScreen>
       'cv': 'cv-modern',
       'resume': 'cv-modern',
     };
-    final id = byOccasion[raw] ?? raw;
-    if (qalamixTemplateById(id) == null) {
-      return "I don't know a template called '$raw'. Try birthday, eid, "
-          'ramadan, wedding, sale, business or cv.';
+    final id = byOccasion[rawId] ?? rawId;
+    if (id.isNotEmpty && qalamixTemplateById(id) != null) {
+      await _useTemplate(id);
+      return "Opened the '$id' template.";
     }
-    await _useTemplate(id);
-    return "Opened the '$id' template.";
+    // 2) Server catalog by exact name or id (F6): the system prompt
+    // tells the model to use catalog names like "Simple Birthday Card",
+    // which the old handler could not resolve at all.
+    final wanted = (rawName.isNotEmpty ? rawName : rawId).toLowerCase();
+    try {
+      final remote = await QalamixApi().templates();
+      QalamixRemoteTemplate? match;
+      for (final t in remote) {
+        if (t.name.toLowerCase() == wanted ||
+            t.id.toLowerCase() == wanted) {
+          match = t;
+          break;
+        }
+      }
+      if (match == null) {
+        for (final t in remote) {
+          if (t.name.toLowerCase().contains(wanted)) {
+            match = t;
+            break;
+          }
+        }
+      }
+      if (match != null) {
+        if (match.isPremium && !QalamixSession.instance.isPremium) {
+          return "The '${match.name}' template needs Qalamix PRO.";
+        }
+        await _useRemoteTemplate(match);
+        return "Opened the '${match.name}' template.";
+      }
+    } on QalamixApiException catch (e) {
+      return 'Could not reach the template catalog: ${e.message}';
+    }
+    return "I don't know a template called "
+        "'${rawName.isNotEmpty ? rawName : rawId}'. Try birthday, eid, "
+        'ramadan, wedding, sale, business or cv.';
   }
 
   Future<String> _aiCreateTemplate(Map<String, dynamic> args) async {
@@ -10328,21 +10569,71 @@ class _StudioScreenState extends State<StudioScreen>
       'post' => (1080.0, 1080.0),
       _ => (1080.0, 1350.0),
     };
+    final name = (args['name'] as String?)?.trim() ?? '';
     final occasion = (args['occasion'] as String?)?.trim() ?? '';
-    await _createBlankProject(
-      w,
-      h,
-      occasion.isEmpty ? 'New Design' : '$occasion Design',
-    );
+    final category = (args['category'] as String?)?.trim() ?? '';
+    final title = name.isNotEmpty
+        ? name
+        : occasion.isNotEmpty
+            ? '$occasion Design'
+            : 'New Design';
+    await _createBlankProject(w, h, title);
     final label = size == 'story'
         ? 'story'
         : size == 'post'
             ? 'post'
             : 'poster';
-    return 'Created a new $label canvas.';
+    return 'Created a new $label canvas named "$title"'
+        '${category.isEmpty ? '' : ' ($category)'}.';
   }
 
   Future<String> _aiAddSticker(Map<String, dynamic> args) async {
+    // 1) Server sticker packs by id / name / category (F6): the
+    // backend offers the packs, the old handler could only do
+    // shapes and glyphs.
+    final stickerId = (args['stickerId'] as String?)?.trim() ?? '';
+    final stickerName = (args['stickerName'] as String?)?.trim() ?? '';
+    final category = (args['category'] as String?)?.trim() ?? '';
+    if (stickerId.isNotEmpty || stickerName.isNotEmpty) {
+      try {
+        final remote = await QalamixApi().stickers();
+        QalamixRemoteSticker? match;
+        for (final s in remote) {
+          if (!s.enabled) continue;
+          if (stickerId.isNotEmpty && s.id == stickerId) {
+            match = s;
+            break;
+          }
+          if (stickerName.isNotEmpty &&
+              s.name.toLowerCase() == stickerName.toLowerCase() &&
+              (category.isEmpty ||
+                  s.category.toLowerCase() == category.toLowerCase())) {
+            match = s;
+            break;
+          }
+        }
+        if (match == null && stickerName.isNotEmpty) {
+          for (final s in remote) {
+            if (!s.enabled) continue;
+            if (s.name.toLowerCase().contains(stickerName.toLowerCase()) &&
+                (category.isEmpty ||
+                    s.category.toLowerCase() ==
+                        category.toLowerCase())) {
+              match = s;
+              break;
+            }
+          }
+        }
+        if (match != null) {
+          return await _addOnlineSticker(match, silent: true);
+        }
+        return "I don't know a sticker called "
+            "'${stickerName.isNotEmpty ? stickerName : stickerId}'.";
+      } on QalamixApiException catch (e) {
+        return 'Could not reach the sticker packs: ${e.message}';
+      }
+    }
+    // 2) Shape / glyph sticker (as before).
     final shapeRaw = (args['shape'] as String?)?.toLowerCase() ?? '';
     final glyph = (args['glyph'] as String?)?.trim() ?? '';
     final shape = switch (shapeRaw) {
@@ -10353,8 +10644,8 @@ class _StudioScreenState extends State<StudioScreen>
       _ => StickerShape.none,
     };
     if (shape == StickerShape.none && glyph.isEmpty) {
-      return 'Tell me which sticker — a shape (crescent, star, heart, '
-          'flower) or a character.';
+      return 'Tell me which sticker — a sticker name, a shape '
+          '(crescent, star, heart, flower) or a character.';
     }
     _addStickerLayer(
       StickerData(
@@ -10369,6 +10660,30 @@ class _StudioScreenState extends State<StudioScreen>
   }
 
   Future<String> _aiChangeBackground(Map<String, dynamic> args) async {
+    // Gradient first: two or more colours (F6 — the old handler
+    // read only `color`, so gradients silently became solid).
+    final gradientRaw = args['gradientColors'];
+    if (gradientRaw is List && gradientRaw.length >= 2) {
+      final colors = <Color>[];
+      for (final raw in gradientRaw) {
+        final c = _parseAiColor(raw?.toString() ?? '');
+        if (c != null) colors.add(c);
+      }
+      if (colors.length < 2) {
+        return 'A gradient needs two or more colours — try hex colours '
+            'like ["#F59E0B", "#B45309"].';
+      }
+      _pushUndoSnapshot(label: 'Change background gradient');
+      setState(() {
+        _page.backgroundGradientColors = colors;
+        _page.backgroundGradientDirection = 'vertical';
+        // First stop stays the page colour, so exports that only read
+        // backgroundColor still get a sensible colour.
+        _page.backgroundColor = colors.first;
+      });
+      _scheduleAutosave();
+      return 'Background changed to a gradient.';
+    }
     final raw = (args['color'] as String?)?.trim() ?? '';
     final color = _parseAiColor(raw);
     if (color == null) {
@@ -10376,7 +10691,10 @@ class _StudioScreenState extends State<StudioScreen>
           '#F59E0B or a name like amber, gold, white, black.';
     }
     _pushUndoSnapshot(label: 'Change background');
-    setState(() => _page.backgroundColor = color);
+    setState(() {
+      _page.backgroundColor = color;
+      _page.backgroundGradientColors = const [];
+    });
     _scheduleAutosave();
     return 'Background colour changed.';
   }
@@ -10410,47 +10728,143 @@ class _StudioScreenState extends State<StudioScreen>
     return value == null ? null : Color(value);
   }
 
-  Future<String> _aiMoveLayer(Map<String, dynamic> args) async {
-    final layer = _activeLayer;
+  /// Resolves the layer a chat tool targets: by `layerId` when one
+  /// is given, else the selected layer. Returns null (with the
+  /// reason in [reason]) when there is nothing to act on.
+  DesignLayer? _aiResolveLayer(Map<String, dynamic> args) {
+    final layerId = (args['layerId'] as String?)?.trim();
+    if (layerId != null && layerId.isNotEmpty) {
+      for (final l in _page.layers) {
+        if (l.id == layerId) return l;
+      }
+      return null;
+    }
+    return _activeLayer;
+  }
+
+  Future<String> _aiMoveLayerTo(Map<String, dynamic> args) async {
+    final layer = _aiResolveLayer(args);
     if (layer == null) {
-      return 'No layer is selected — ask the user to tap a layer first.';
+      final layerId = (args['layerId'] as String?)?.trim();
+      return layerId != null && layerId.isNotEmpty
+          ? "No layer with id '$layerId' on this page — use "
+              'getProjectState to see the layer ids.'
+          : 'No layer is selected — ask the user to tap a layer first.';
+    }
+    final x = (args['x'] as num?)?.toDouble();
+    final y = (args['y'] as num?)?.toDouble();
+    if (x == null || y == null) {
+      return 'Give both x and y to move the layer to.';
+    }
+    final target = layer;
+    _pushUndoSnapshot(label: 'Move layer');
+    setState(() {
+      target.x = x;
+      target.y = y;
+      _clampLayerInPage(target);
+    });
+    _scheduleAutosave();
+    return "Moved '${target.name}' to "
+        '(${target.x.toStringAsFixed(0)}, ${target.y.toStringAsFixed(0)}).';
+  }
+
+  Future<String> _aiReorderLayer(Map<String, dynamic> args) async {
+    final layer = _aiResolveLayer(args);
+    if (layer == null) {
+      final layerId = (args['layerId'] as String?)?.trim();
+      return layerId != null && layerId.isNotEmpty
+          ? "No layer with id '$layerId' on this page — use "
+              'getProjectState to see the layer ids.'
+          : 'No layer is selected — ask the user to tap a layer first.';
     }
     final direction = (args['direction'] as String?)?.toLowerCase() ?? '';
     final layers = _page.layers;
     final i = layers.indexWhere((l) => l.id == layer.id);
     if (i < 0) return 'The selected layer is not on this page.';
-    if (direction == 'up') {
-      if (i >= layers.length - 1) {
-        return "'${layer.name}' is already on top.";
-      }
-      _pushUndoSnapshot(label: 'Move layer up');
-      setState(() {
-        final moved = layers.removeAt(i);
-        layers.insert(i + 1, moved);
-      });
-    } else if (direction == 'down') {
-      if (i <= 0) return "'${layer.name}' is already at the bottom.";
-      _pushUndoSnapshot(label: 'Move layer down');
-      setState(() {
-        final moved = layers.removeAt(i);
-        layers.insert(i - 1, moved);
-      });
-    } else {
-      return "Direction must be 'up' or 'down'.";
+    // The canvas background, if any, is pinned at index 0 and can
+    // never be crossed (same rule as the Studio's own _moveLayer).
+    final minIdx =
+        layers.isNotEmpty && layers.first.isCanvasBackground ? 1 : 0;
+    final int targetIndex;
+    final String how;
+    switch (direction) {
+      case 'forward':
+        if (i >= layers.length - 1) {
+          return "'${layer.name}' is already on top.";
+        }
+        targetIndex = i + 1;
+        how = 'forward one step';
+      case 'backward':
+        if (i <= minIdx) {
+          return "'${layer.name}' is already at the bottom.";
+        }
+        targetIndex = i - 1;
+        how = 'backward one step';
+      case 'front':
+        if (i >= layers.length - 1) {
+          return "'${layer.name}' is already on top.";
+        }
+        targetIndex = layers.length - 1;
+        how = 'to the front';
+      case 'back':
+        if (i <= minIdx) {
+          return "'${layer.name}' is already at the bottom.";
+        }
+        targetIndex = minIdx;
+        how = 'to the back';
+      default:
+        return "Direction must be 'forward', 'backward', 'front' "
+            "or 'back'.";
     }
+    _pushUndoSnapshot(label: 'Reorder layer');
+    setState(() {
+      final moved = layers.removeAt(i);
+      layers.insert(targetIndex, moved);
+    });
     _scheduleAutosave();
-    return "Moved '${layer.name}' $direction one step.";
+    return "Moved '${layer.name}' $how "
+        '(now layer ${targetIndex + 1} of ${layers.length}).';
   }
 
-  Future<String> _aiDeleteLayer() async {
-    final layer = _activeLayer;
-    if (layer == null) return 'No layer is selected — nothing to delete.';
-    if (layer.isCanvasBackground) {
+  Future<String> _aiDuplicateLayer(Map<String, dynamic> args) async {
+    final layer = _aiResolveLayer(args);
+    if (layer == null) {
+      final layerId = (args['layerId'] as String?)?.trim();
+      return layerId != null && layerId.isNotEmpty
+          ? "No layer with id '$layerId' on this page — use "
+              'getProjectState to see the layer ids.'
+          : 'No layer is selected — ask the user to tap a layer first.';
+    }
+    final target = layer;
+    _pushUndoSnapshot(label: 'Duplicate layer');
+    final copy =
+        target.cloneWithNewId('dup_${DateTime.now().microsecondsSinceEpoch}');
+    _clampLayerInPage(copy);
+    setState(() {
+      _page.layers.add(copy);
+      _selectedLayerId = copy.id;
+      if (copy.type == LayerType.text) _textController.text = copy.text;
+    });
+    _scheduleAutosave();
+    return "Duplicated '${target.name}' (new layer id '${copy.id}').";
+  }
+
+  Future<String> _aiDeleteLayer(Map<String, dynamic> args) async {
+    final layer = _aiResolveLayer(args);
+    if (layer == null) {
+      final layerId = (args['layerId'] as String?)?.trim();
+      return layerId != null && layerId.isNotEmpty
+          ? "No layer with id '$layerId' on this page."
+          : 'No layer is selected — nothing to delete.';
+    }
+    final target = layer;
+    if (target.isCanvasBackground) {
       return 'The canvas background photo cannot be deleted from chat.';
     }
-    final name = layer.name;
+    final name = target.name;
     // The chat screen already asked the user (dangerous tool), so the
     // Studio's own delete dialog is skipped here.
+    setState(() => _selectedLayerId = target.id);
     await _deleteSelectedLayer(confirm: false);
     return "Deleted layer '$name'.";
   }

@@ -30,6 +30,7 @@ class FakeChatTransport implements QalamixTransport {
     String method = 'GET',
     Map<String, String>? headers,
     String? body,
+    Duration? responseTimeout,
   }) async {
     requestUris.add(uri);
     requestBodies.add(body);
@@ -53,6 +54,7 @@ class FakeChatTransport implements QalamixTransport {
     required String fieldName,
     required String fileName,
     required List<int> bytes,
+    Map<String, String>? fields,
   }) async =>
       (404, <int>[]);
 }
@@ -70,6 +72,7 @@ class ScriptedChatTransport extends FakeChatTransport {
     String method = 'GET',
     Map<String, String>? headers,
     String? body,
+    Duration? responseTimeout,
   }) async {
     requestUris.add(uri);
     requestBodies.add(body);
@@ -150,16 +153,23 @@ void main() {
         containsAll(<String>[
           'removeBackground',
           'enhanceImage',
+          'getProjectState',
+          'findText',
           'addText',
           'editText',
           'openTemplate',
           'createTemplate',
           'addSticker',
           'changeBackground',
-          'moveLayer',
+          'moveLayerTo',
+          'reorderLayer',
+          'duplicateLayer',
           'deleteLayer',
         ]),
       );
+      // moveLayer is gone: it meant opposite things on the two sides
+      // (audit F3) and is replaced by moveLayerTo + reorderLayer.
+      expect(kAiToolSpecs.map((s) => s.name), isNot(contains('moveLayer')));
       // No poster generation tool exists (cancelled by the user).
       expect(
         kAiToolSpecs.map((s) => s.name),

@@ -46,15 +46,24 @@ class QalamixApiException implements Exception {
 /// One function call the AI chat model wants the app to run
 /// (POST /api/qalamix/ai/chat response field `functionCalls`).
 class AiFunctionCall {
-  const AiFunctionCall({required this.name, required this.args});
+  const AiFunctionCall({
+    required this.name,
+    required this.args,
+    this.thoughtSignature,
+  });
 
   factory AiFunctionCall.fromJson(Map<String, dynamic> json) {
     final args = json['args'];
+    // The backend forwards the model's thought signature under the
+    // snake_case key `thought_signature` (Gemini's own field name);
+    // accept the camelCase spelling too, for tolerance.
+    final sig = json['thought_signature'] ?? json['thoughtSignature'];
     return AiFunctionCall(
       name: json['name']?.toString() ?? '',
       args: args is Map<String, dynamic>
           ? args
           : <String, dynamic>{},
+      thoughtSignature: sig is String && sig.isNotEmpty ? sig : null,
     );
   }
 
@@ -66,9 +75,30 @@ class AiFunctionCall {
   /// Tool arguments as decoded from the model's JSON.
   final Map<String, dynamic> args;
 
+  /// The model's thought signature for this call (Gemini 3): the
+  /// backend returns it with the call and the app must send it back
+  /// with the matching `functionCall` history entry, or the model
+  /// rejects the follow-up. Null when the backend did not send one
+  /// (older backend) — the call still works, only the signature is
+  /// missing. See F2 in the AI Chat audit report.
+  final String? thoughtSignature;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'name': name,
         'args': args,
+        if (thoughtSignature != null)
+          'thought_signature': thoughtSignature,
+      };
+
+  /// The history part for this call: `{name, args, thought_signature?}`
+  /// — what the backend stores as a `functionCall` entry on a model
+  /// turn (see `ai_chat_screen.dart`, F2). The key is snake_case:
+  /// that is the field name the backend (and Gemini) use.
+  Map<String, dynamic> toHistoryPart() => <String, dynamic>{
+        'name': name,
+        'args': args,
+        if (thoughtSignature != null)
+          'thought_signature': thoughtSignature,
       };
 }
 
@@ -105,6 +135,8 @@ class AiChatReply {
     required this.reply,
     this.functionCalls = const [],
     this.fromFaq = false,
+    this.remainingUses,
+    this.dailyLimit,
   });
 
   factory AiChatReply.fromJson(Map<String, dynamic> json) {
@@ -119,10 +151,13 @@ class AiChatReply {
         }
       }
     }
+    int? asInt(dynamic v) => v is num ? v.toInt() : null;
     return AiChatReply(
       reply: reply,
       functionCalls: parsed,
       fromFaq: json['fromFaq'] == true || json['source'] == 'faq',
+      remainingUses: asInt(json['remaining']),
+      dailyLimit: asInt(json['limit']),
     );
   }
 
@@ -138,17 +173,31 @@ class AiChatReply {
   /// results back as `function` history entries and asks for the
   /// final reply.
   final List<AiFunctionCall> functionCalls;
+
+  /// AI uses left today (free 10/day, premium 50/day), as reported
+  /// by the backend in the chat response (`remaining`). Null when
+  /// the backend did not send it (e.g. an FAQ answer). The chat
+  /// screen shows it so the user can see the quota draining.
+  final int? remainingUses;
+
+  /// The user's daily AI limit, as reported by the backend (`limit`).
+  final int? dailyLimit;
 }
 
 /// Minimal transport so tests can inject a fake without a socket.
 /// The production implementation is [_HttpClientTransport].
 abstract class QalamixTransport {
   /// JSON request. Returns (statusCode, decoded body as text).
+  ///
+  /// [responseTimeout] caps how long to wait for the response after the
+  /// request is sent; null means the transport default (20s). AI chat
+  /// passes 120s because the backend waits on the model.
   Future<(int, String)> request(
     Uri uri, {
     String method = 'GET',
     Map<String, String>? headers,
     String? body,
+    Duration? responseTimeout,
   });
 
   /// Binary download. Returns (statusCode, bytes).
@@ -160,12 +209,17 @@ abstract class QalamixTransport {
   /// Multipart image upload (one file field). Returns (statusCode,
   /// response bytes). Used by the AI image endpoints, whose response
   /// is image bytes, not JSON.
+  ///
+  /// [fields] adds plain-text multipart fields before the file part
+  /// (the backend reads e.g. `turnId` / `fromChat` for chat-driven
+  /// image calls, F9).
   Future<(int, List<int>)> upload(
     Uri uri, {
     Map<String, String>? headers,
     required String fieldName,
     required String fileName,
     required List<int> bytes,
+    Map<String, String>? fields,
   });
 }
 
@@ -176,6 +230,7 @@ class _HttpClientTransport implements QalamixTransport {
     String method = 'GET',
     Map<String, String>? headers,
     String? body,
+    Duration? responseTimeout,
   }) async {
     final client = qalamixNewPinnedHttpClient();
     try {
@@ -184,7 +239,9 @@ class _HttpClientTransport implements QalamixTransport {
           .timeout(const Duration(seconds: 15));
       headers?.forEach(req.headers.set);
       if (body != null) req.write(body);
-      final res = await req.close().timeout(const Duration(seconds: 20));
+      final res = await req
+          .close()
+          .timeout(responseTimeout ?? const Duration(seconds: 20));
       final text = await res.transform(utf8.decoder).join();
       return (res.statusCode, text);
     } finally {
@@ -221,11 +278,25 @@ class _HttpClientTransport implements QalamixTransport {
     required String fieldName,
     required String fileName,
     required List<int> bytes,
+    Map<String, String>? fields,
   }) async {
     // Hand-built multipart body — no new pub dependency, so the APK
     // gains no weight. AI generation is slow: generous timeouts.
     final boundary =
         '----qalamix${DateTime.now().microsecondsSinceEpoch}';
+    final parts = <int>[];
+    // Plain-text fields first (e.g. turnId / fromChat for chat-driven
+    // image calls, F9) — the backend reads them from the multipart
+    // body, not from the query string.
+    if (fields != null) {
+      for (final entry in fields.entries) {
+        parts.addAll(utf8.encode(
+          '--$boundary\r\n'
+          'Content-Disposition: form-data; name="${entry.key}"\r\n\r\n'
+          '${entry.value}\r\n',
+        ));
+      }
+    }
     final header = utf8.encode(
       '--$boundary\r\n'
       'Content-Disposition: form-data; name="$fieldName"; '
@@ -234,6 +305,7 @@ class _HttpClientTransport implements QalamixTransport {
     );
     final footer = utf8.encode('\r\n--$boundary--\r\n');
     final body = <int>[
+      ...parts,
       ...header,
       ...bytes,
       ...footer,
@@ -630,6 +702,8 @@ class QalamixApi {
     String path,
     Map<String, dynamic> body, {
     String? token,
+    Duration? responseTimeout,
+    String? timeoutMessage,
   }) async {
     late (int, String) result;
     try {
@@ -638,14 +712,42 @@ class QalamixApi {
         method: 'POST',
         headers: _authHeaders(token),
         body: jsonEncode(body),
+        responseTimeout: responseTimeout,
       );
     } on TimeoutException {
+      throw QalamixApiException(
+        timeoutMessage ??
+            'Server took too long to respond. Check your connection.',
+      );
+    } on HandshakeException {
+      // The server was reached but a secure channel could not be
+      // established (TLS failure, including a certificate-pinning
+      // rejection). This is not the user's connection dropping — say
+      // so instead of blaming their network (F8).
       throw const QalamixApiException(
-        'Server took too long to respond. Check your connection.',
+        'Could not establish a secure connection to the Qalamix server. '
+        'Please try again later.',
+      );
+    } on CertificateException {
+      throw const QalamixApiException(
+        'The Qalamix server’s security certificate could not be verified. '
+        'Please try again later.',
+      );
+    } on HttpException catch (e) {
+      // Connection closed or protocol error mid-request.
+      throw QalamixApiException(
+        'The connection to the Qalamix server was closed unexpectedly'
+        '${e.message.isNotEmpty ? ' (${e.message})' : ''}.',
       );
     } on SocketException {
       throw const QalamixApiException(
         'No connection to the Qalamix server. You are offline.',
+      );
+    } on IOException catch (e) {
+      // Any other dart:io transport failure: name it instead of
+      // blaming the user's connection.
+      throw QalamixApiException(
+        'Could not reach the Qalamix server (${e.runtimeType}).',
       );
     }
     final (status, text) = result;
@@ -887,15 +989,23 @@ class QalamixApi {
   /// [QalamixApiException] with a message safe to show the user.
   /// Unlike the old ML Kit remover (people only), the AI remover
   /// cuts out any subject — people, products, logos.
+  ///
+  /// [fromChat] + [turnId] mark a call made by an AI Chat tool in
+  /// the turn [turnId]: the backend then counts the turn once
+  /// instead of charging the chat call AND the image call (F9).
   Future<Uint8List> removeBackground(
     Uint8List imageBytes, {
     String? token,
+    String? turnId,
+    bool fromChat = false,
   }) =>
       _uploadAiImage(
         '/api/qalamix/ai/remove-background',
         imageBytes,
         token: token,
         label: 'Background removal',
+        turnId: turnId,
+        fromChat: fromChat,
       );
 
   /// POST /api/qalamix/ai/enhance — same contract as
@@ -905,12 +1015,16 @@ class QalamixApi {
   Future<Uint8List> enhanceImage(
     Uint8List imageBytes, {
     String? token,
+    String? turnId,
+    bool fromChat = false,
   }) =>
       _uploadAiImage(
         '/api/qalamix/ai/enhance',
         imageBytes,
         token: token,
         label: 'Enhance',
+        turnId: turnId,
+        fromChat: fromChat,
       );
 
   Future<Uint8List> _uploadAiImage(
@@ -918,6 +1032,8 @@ class QalamixApi {
     Uint8List imageBytes, {
     String? token,
     required String label,
+    String? turnId,
+    bool fromChat = false,
   }) async {
     if (token == null || token.isEmpty) {
       throw const QalamixApiException(
@@ -929,12 +1045,18 @@ class QalamixApi {
     }
     late (int, List<int>) result;
     try {
+      // F9: a chat-driven image call rides on the chat turn's id,
+      // sent as multipart fields (the backend reads them from the
+      // multipart body, not the query string).
       result = await _transport.upload(
         _uri(path),
         headers: <String, String>{'Authorization': 'Bearer $token'},
         fieldName: 'image',
         fileName: 'photo.png',
         bytes: imageBytes,
+        fields: fromChat && turnId != null && turnId.isNotEmpty
+            ? <String, String>{'turnId': turnId, 'fromChat': 'true'}
+            : null,
       );
     } on TimeoutException {
       throw const QalamixApiException(
@@ -973,12 +1095,25 @@ class QalamixApi {
 
   /// AI chat (server-side, Dec 2026).
   ///
-  /// POST /api/qalamix/ai/chat: JSON body `{message, history?}`,
-  /// Bearer user JWT, response JSON `{reply, functionCalls?}`.
+  /// POST /api/qalamix/ai/chat: JSON body `{message, history?,
+  /// turnId?}`, Bearer user JWT, response JSON `{reply,
+  /// functionCalls?, remaining?, limit?}`.
   /// [history] is the conversation so far as
   /// `{role, content}` entries (`role` is `user` or `model`; tool
-  /// results are `{role: 'function', name: <tool>, content: <result>}`).
+  /// calls are `{role: 'model', functionCall: {name, args}}` and
+  /// tool results are `{role: 'function', name: <tool>, content:
+  /// <result>}`).
   /// No API key ever lives in the app — the key is server-side only.
+  ///
+  /// [turnId] identifies one user turn (initial call + its tool
+  /// follow-ups share it) so the backend counts the turn once
+  /// instead of once per call (F9). When null, the backend counts
+  /// the call on its own.
+  ///
+  /// The response timeout is 120s (not the transport default of
+  /// 20s): the backend waits on the model, which can take a couple
+  /// of minutes, and a slow reply used to trip the 20s timeout and
+  /// land in the chat screen's generic error bubble (F7).
   ///
   /// Daily AI use is limited server-side (free 10/day, premium
   /// 50/day, chat + background-remove + enhance combined, day resets
@@ -988,6 +1123,7 @@ class QalamixApi {
     String message, {
     List<Map<String, dynamic>>? history,
     String? token,
+    String? turnId,
   }) async {
     if (token == null || token.isEmpty) {
       throw const QalamixApiException('Log in to use AI Chat.');
@@ -999,10 +1135,18 @@ class QalamixApi {
     final body = <String, dynamic>{
       'message': trimmed,
       if (history != null && history.isNotEmpty) 'history': history,
+      if (turnId != null && turnId.isNotEmpty) 'turnId': turnId,
     };
     late Map<String, dynamic> json;
     try {
-      json = await _postJson('/api/qalamix/ai/chat', body, token: token);
+      json = await _postJson(
+        '/api/qalamix/ai/chat',
+        body,
+        token: token,
+        responseTimeout: const Duration(seconds: 120),
+        timeoutMessage:
+            'The AI server took too long to reply. Please try again.',
+      );
     } on QalamixApiException catch (e) {
       if (e.statusCode == 429) {
         throw QalamixApiException(

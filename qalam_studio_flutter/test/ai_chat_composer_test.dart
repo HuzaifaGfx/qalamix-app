@@ -33,6 +33,7 @@ class _SilentTransport implements QalamixTransport {
     String method = 'GET',
     Map<String, String>? headers,
     String? body,
+    Duration? responseTimeout,
   }) async =>
       (404, '{"error":"not found"}');
 
@@ -50,6 +51,7 @@ class _SilentTransport implements QalamixTransport {
     required String fieldName,
     required String fileName,
     required List<int> bytes,
+    Map<String, String>? fields,
   }) async =>
       (404, <int>[]);
 }
