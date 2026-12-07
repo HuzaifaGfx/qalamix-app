@@ -1357,7 +1357,32 @@ class _ArtboardPainter extends CustomPainter {
     canvas.clipRect(Offset.zero & size);
 
     if (!forceTransparentBackground && page.backgroundColor.alpha > 0) {
-      _bgPaint.color = page.backgroundColor;
+      if (page.hasBackgroundGradient) {
+        // Gradient background (AI Chat changeBackground, audit F6):
+        // a LinearGradient over the page rect. The paint colour is
+        // white so it does not modulate the gradient stops.
+        final begin = switch (page.backgroundGradientDirection) {
+          'horizontal' => Alignment.centerLeft,
+          'diagonal' => Alignment.topLeft,
+          _ => Alignment.topCenter,
+        };
+        final end = switch (page.backgroundGradientDirection) {
+          'horizontal' => Alignment.centerRight,
+          'diagonal' => Alignment.bottomRight,
+          _ => Alignment.bottomCenter,
+        };
+        _bgPaint
+          ..color = const Color(0xFFFFFFFF)
+          ..shader = LinearGradient(
+            colors: page.backgroundGradientColors,
+            begin: begin,
+            end: end,
+          ).createShader(Offset.zero & size);
+      } else {
+        _bgPaint
+          ..shader = null
+          ..color = page.backgroundColor;
+      }
       canvas.drawRect(Offset.zero & size, _bgPaint);
     }
 

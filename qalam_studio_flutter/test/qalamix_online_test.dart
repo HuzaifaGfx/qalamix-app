@@ -35,6 +35,7 @@ class FakeTransport implements QalamixTransport {
     String method = 'GET',
     Map<String, String>? headers,
     String? body,
+    Duration? responseTimeout,
   }) async {
     requests.add((method, uri, headers, body));
     final key = '$method $uri';
@@ -61,6 +62,7 @@ class FakeTransport implements QalamixTransport {
     required String fieldName,
     required String fileName,
     required List<int> bytes,
+    Map<String, String>? fields,
   }) async {
     uploads.add((uri, headers, fieldName, bytes));
     final response = uploadResponses[uri.toString()];

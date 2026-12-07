@@ -591,6 +591,15 @@ class DocumentPage {
   double width;
   double height;
   Color backgroundColor;
+
+  /// Gradient background (AI Chat `changeBackground` with
+  /// `gradientColors`, audit F6). 2+ colours = a LinearGradient
+  /// fill (direction [backgroundGradientDirection]); empty =
+  /// solid [backgroundColor] as before. [backgroundColor] is kept
+  /// as the first stop so exports that only read it still get a
+  /// sensible colour.
+  List<Color> backgroundGradientColors;
+  String backgroundGradientDirection;
   List<DesignLayer> layers;
 
   DocumentPage({
@@ -599,8 +608,14 @@ class DocumentPage {
     this.width = 900,
     this.height = 1200,
     this.backgroundColor = const Color(0xFFFAF9F6),
+    this.backgroundGradientColors = const [],
+    this.backgroundGradientDirection = 'vertical',
     required this.layers,
   });
+
+  /// True when this page has a gradient background worth painting
+  /// (2+ stops). A single colour is not a gradient.
+  bool get hasBackgroundGradient => backgroundGradientColors.length >= 2;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -608,6 +623,11 @@ class DocumentPage {
         'width': width,
         'height': height,
         'backgroundColor': backgroundColor.value,
+        if (hasBackgroundGradient) ...{
+          'backgroundGradientColors':
+              backgroundGradientColors.map((c) => c.value).toList(),
+          'backgroundGradientDirection': backgroundGradientDirection,
+        },
         'layers': layers.map((l) => l.toJson()).toList(),
       };
 
@@ -620,6 +640,10 @@ class DocumentPage {
           json['backgroundColor'],
           const Color(0xFFFAF9F6),
         ),
+        backgroundGradientColors:
+            _parseColorList(json['backgroundGradientColors']),
+        backgroundGradientDirection:
+            _parseGradientDirection(json['backgroundGradientDirection']),
         layers: (json['layers'] as List? ?? [])
             .whereType<Map>()
             .map((e) => DesignLayer.fromJson(Map<String, dynamic>.from(e)))
